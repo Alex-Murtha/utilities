@@ -73,6 +73,22 @@ out=$("$PR" --repo acme/widgets --pr 7 --comments "$SANDBOX/outside.json" --even
 assert_eq "comment, no inline: no review" "null" "$(jq -r .review <<< "$out")"
 assert_eq "comment, no inline: all PR comments" "2" "$(jq '.pr_comments | length' <<< "$out")"
 
+# --body: the user's own review text. It goes on the review, and no finding is moved to make room for it.
+text=$'Both found by "Claude".\nThoughts?'
+out=$("$PR" "${args[@]}" --event COMMENT --body "$text" --dry-run)
+assert_eq "body: used as the review text, word for word" "$text" "$(jq -r .review.body <<< "$out")"
+assert_eq "body: review comments unchanged" "4" "$(jq '.review.comments | length' <<< "$out")"
+assert_eq "body: PR comments unchanged" "2" "$(jq '.pr_comments | length' <<< "$out")"
+for ev in COMMENT REQUEST_CHANGES; do
+  out=$("$PR" --repo acme/widgets --pr 7 --comments "$SANDBOX/outside.json" --event "$ev" --body "$text" --dry-run)
+  assert_eq "body, no inline, $ev: review holds only the text" "$text" "$(jq -r .review.body <<< "$out")"
+  assert_eq "body, no inline, $ev: all findings stay PR comments" "2" "$(jq '.pr_comments | length' <<< "$out")"
+done
+out=$("$PR" --repo acme/widgets --pr 7 --comments "$SANDBOX/outside.json" --event COMMENT --body "" --dry-run)
+assert_eq "empty body: same as no body" "null" "$(jq -r .review <<< "$out")"
+timeout 5 "$PR" "${args[@]}" --event COMMENT --dry-run --body > /dev/null 2>&1
+assert_eq "body without a value: exit 2" "2" "$?"
+
 printf '[]' > "$SANDBOX/empty.json"
 "$PR" --repo acme/widgets --pr 7 --comments "$SANDBOX/empty.json" --event COMMENT --dry-run > /dev/null 2>&1
 assert_eq "nothing to post: exit 2" "2" "$?"

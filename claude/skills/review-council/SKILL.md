@@ -208,6 +208,10 @@ finding numbers. A finding on a changed line is an inline comment. One about
 another line of a changed file is a comment on that file. One that needs a
 change outside the PR is a separate comment on the PR conversation.
 
+If the user gives text for the review itself, pass it word
+for word as `--body "<text>"` in both the dry run and the post, and show it
+with the drafts. Never write review text they didn't ask for.
+
 ### Draft the comments
 
 Write the chosen entries from `report-findings.json` as

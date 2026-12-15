@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # post-review --repo <owner/repo> --pr <n> --event COMMENT|REQUEST_CHANGES
-#             --comments <json> [--dry-run]
-# Posts each finding as its own comment, with no summary. <json> is
+#             --comments <json> [--body <text>] [--dry-run]
+# Posts each finding as its own comment, with no generated summary. <json> is
 # [{"path","line","body"}].
 #   - line on the right side of the PR diff  -> inline review comment
 #   - file in the PR, line not in the diff    -> file-level review comment ("Line N: ...")
 #   - file not in the PR, or no file          -> separate PR conversation comment
-# Review comments go in one review with an empty body. If REQUEST_CHANGES has
-# no review comments, the first PR comment becomes the review's body (the API
-# needs one). Never approves: any other event exits 2 before gh is called.
+# Review comments go in one review. --body is the review's text, used word for
+# word; without it the body is empty, except that if REQUEST_CHANGES has no
+# review comments, the first PR comment becomes the body (the API needs one).
+# Never approves: any other event exits 2 before gh is called.
 set -uo pipefail
 
 die() {
@@ -16,13 +17,14 @@ die() {
   exit "$1"
 }
 
-repo="" pr="" event="" comments="" dry=0
+repo="" pr="" event="" comments="" body="" dry=0
 while (($#)); do
   case $1 in
     --repo) repo=${2:-}; shift 2 ;;
     --pr) pr=${2:-}; shift 2 ;;
     --event) event=${2:-}; shift 2 ;;
     --comments) comments=${2:-}; shift 2 ;;
+    --body) (($# >= 2)) || die 2 "--body needs a value"; body=$2; shift 2 ;;
     --dry-run) dry=1; shift ;;
     *) die 2 "unknown argument: $1" ;;
   esac
@@ -35,7 +37,7 @@ case $event in
   *) die 2 "event must be COMMENT or REQUEST_CHANGES, got '$event'" ;;
 esac
 [[ -n "$repo" && -n "$pr" && -r "$comments" ]] ||
-  die 2 "usage: post-review --repo <owner/repo> --pr <n> --event COMMENT|REQUEST_CHANGES --comments <json> [--dry-run]"
+  die 2 "usage: post-review --repo <owner/repo> --pr <n> --event COMMENT|REQUEST_CHANGES --comments <json> [--body <text>] [--dry-run]"
 jq -e 'type == "array" and length > 0' "$comments" > /dev/null 2>&1 || die 2 "$comments must be a non-empty JSON array"
 
 diff=$(gh pr diff "$pr" --repo "$repo") || die 1 "gh pr diff failed"
@@ -56,7 +58,7 @@ diffmap=$(awk '
       if $r[0] == "F" then .[$r[1]] //= []
       else .[$r[1]] += [($r[2] | tonumber)] end)')
 
-payload=$(jq --arg event "$event" --argjson files "$diffmap" '
+payload=$(jq --arg event "$event" --arg body "$body" --argjson files "$diffmap" '
   map(. as $c
     | ((($c.path | type) == "string") and ($files | has($c.path))) as $in_pr
     | if $in_pr and ($c.line | type) == "number" and ($files[$c.path] | index($c.line)) != null then
@@ -69,7 +71,7 @@ payload=$(jq --arg event "$event" --argjson files "$diffmap" '
       else {kind: "pr", c: $c.body} end)
   | (map(select(.kind == "review") | .c)) as $rc
   | (map(select(.kind == "pr") | .c)) as $pc
-  | if ($rc | length) > 0 then {review: {event: $event, body: "", comments: $rc}, pr_comments: $pc}
+  | if ($rc | length) > 0 or $body != "" then {review: {event: $event, body: $body, comments: $rc}, pr_comments: $pc}
     elif $event == "REQUEST_CHANGES" then {review: {event: $event, body: $pc[0], comments: []}, pr_comments: $pc[1:]}
     else {review: null, pr_comments: $pc} end' "$comments") || die 1 "could not build the review payload"
 
